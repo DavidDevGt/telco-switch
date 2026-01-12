@@ -3,21 +3,23 @@
 [![NestJS](https://img.shields.io/badge/NestJS-E0234E?style=for-the-badge&logo=nestjs&logoColor=white)](https://nestjs.com/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-316192?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![DynamoDB](https://img.shields.io/badge/Amazon_DynamoDB-4053D6?style=for-the-badge&logo=Amazon%20DynamoDB&logoColor=white)](https://aws.amazon.com/dynamodb/)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
 
-Microservicio de recargas telefónicas desarrollado con NestJS bajo Arquitectura Hexagonal, diseñado para entornos de producción en la nube (AWS-like).
+Microservicio de recargas telefónicas desarrollado con NestJS bajo Arquitectura Hexagonal, diseñado para entornos de producción enterprise en la nube (AWS-like). Implementa failover inteligente entre proveedores, feature flags dinámicas, métricas Prometheus completas, persistencia robusta y APIs RESTful completas para gestión de transacciones.
 
 ## 🚀 Características
 
 - **Arquitectura Hexagonal**: Separación clara entre dominio, aplicación e infraestructura
-- **Failover Inteligente**: Soporte para múltiples proveedores con conmutación automática
-- **Feature Flags Dinámicas**: Control de funcionalidades via DynamoDB
+- **Failover Inteligente**: Conmutación automática entre proveedores (TelcoPrimary como primario, TelcoBackup como respaldo)
+- **Feature Flags Dinámicas**: Control de funcionalidades via DynamoDB (ej. habilitar/deshabilitar failover)
+- **Métricas Prometheus**: Monitoreo completo con contadores, histogramas y latencia por proveedor
+- **APIs RESTful Completas**: CRUD completo para gestión de recargas y configuración
 - **Validación Robusta**: Validaciones de entrada con class-validator
-- **Logging Seguro**: Sanitización automática de datos sensibles (PII)
+- **Logging Seguro**: Sanitización automática de datos sensibles (PII) en logs
 - **Health Checks**: Endpoints de monitoreo para Kubernetes/Docker
 - **Docker Ready**: Configuración completa para despliegue en contenedores
 - **TypeORM**: Persistencia con PostgreSQL y manejo de precisión decimal
+- **Múltiples Repositorios**: Soporte para in-memory (desarrollo) y PostgreSQL (producción)
 - **Cobertura de Tests**: Suite completa de pruebas unitarias y e2e
 
 ## 📋 Prerrequisitos
@@ -55,7 +57,12 @@ docker-compose up -d
 docker-compose -f docker-compose.prod.yml up -d
 ```
 
-### 5. Ejecutar migraciones (si aplica)
+### 5. Inicializar LocalStack (DynamoDB)
+```bash
+npm run init:localstack
+```
+
+### 6. Ejecutar migraciones (si aplica)
 ```bash
 npm run start:dev
 # TypeORM sincronizará automáticamente las entidades
@@ -90,11 +97,34 @@ docker run -p 3000:3000 telco-switch
     "amount": 10.50
   }
   ```
+  **Respuesta exitosa:**
+  ```json
+  {
+    "id": "uuid",
+    "phoneNumber": "50212345678",
+    "amount": 10.50,
+    "providerName": "TelcoPrimary",
+    "status": "SUCCESSFUL",
+    "transactionId": "TP-123456",
+    "createdAt": "2023-..."
+  }
+  ```
+- `GET /topups` - Listar todas las recargas
+- `GET /topups/:id` - Obtener detalles de una recarga específica
 
 ### Health Checks
 - `GET /health` - Estado general del servicio
 - `GET /health/ready` - Verificación de readiness
 - `GET /health/live` - Verificación de liveness
+
+### Métricas y Configuración
+- `GET /metrics` - Métricas Prometheus (contadores, histogramas)
+- `GET /config/feature-flags` - Estado actual de feature flags
+  ```json
+  {
+    "failover_enabled": true
+  }
+  ```
 
 ## 🧪 Testing
 
@@ -113,6 +143,11 @@ npm run test
 npm run test:e2e
 ```
 
+### Tests de integración
+```bash
+npm run test:integration
+```
+
 ### Cobertura
 ```bash
 npm run test:cov
@@ -120,26 +155,91 @@ npm run test:cov
 
 ## 🏗️ Arquitectura
 
+El proyecto sigue la Arquitectura Hexagonal (Ports & Adapters), separando claramente las capas:
+
 ```
 src/
 ├── common/                    # Utilidades compartidas
 │   ├── filters/              # Filtros globales de excepciones
 │   ├── interceptors/         # Interceptores de logging
-│   └── services/             # Servicios comunes
+│   ├── metrics/              # Módulo de métricas Prometheus
+│   │   ├── metrics.controller.ts    # Endpoint /metrics
+│   │   ├── metrics.module.ts        # Configuración de métricas
+│   │   └── metrics.service.ts       # Servicio de métricas
+│   └── index.ts              # Exportaciones comunes
 ├── config/                   # Configuración centralizada
-├── topup/                    # Módulo principal
-│   ├── domain/               # Lógica de dominio
-│   │   ├── entities/         # Entidades de dominio
+├── topup/                    # Módulo principal de recargas
+│   ├── domain/               # Lógica de dominio puro
+│   │   ├── entities/         # Entidades de dominio (TopUp)
 │   │   └── exceptions/       # Excepciones de dominio
-│   ├── application/          # Casos de uso
+│   ├── application/          # Casos de uso y lógica de aplicación
 │   │   ├── ports/            # Interfaces (puertos)
+│   │   │   ├── mobile-provider.port.ts  # Puerto para proveedores
+│   │   │   └── topup-repository.port.ts # Puerto para repositorios
 │   │   └── use-cases/        # Casos de uso
+│   │       ├── process-topup.use-case.ts  # Procesar recarga
+│   │       ├── get-topups.use-case.ts     # Listar recargas
+│   │       └── get-topup.use-case.ts      # Obtener recarga por ID
 │   └── infrastructure/       # Adaptadores externos
-│       ├── adapters/         # Adaptadores de proveedores/repos
+│       ├── adapters/
+│       │   ├── providers/    # Adaptadores de proveedores
+│       │   │   ├── telco-primary.adapter.ts   # Proveedor primario
+│       │   │   └── telco-backup.adapter.ts     # Proveedor de respaldo
+│       │   └── repositories/ # Adaptadores de repositorios
+│       │       ├── in-memory-topup.repository.ts  # Para desarrollo
+│       │       ├── postgres-topup.repository.ts   # Para producción
+│       │       └── topup.orm-entity.ts            # Entidad TypeORM
 │       ├── controllers/      # Controladores REST
+│       │   ├── topup.controller.ts     # API de recargas
+│       │   ├── health.controller.ts    # Health checks
+│       │   └── config.controller.ts    # Configuración y feature flags
 │       ├── dtos/             # Data Transfer Objects
+│       │   └── create-topup.dto.ts     # DTO para crear recarga
 │       └── services/         # Servicios de infraestructura
+│           └── dynamodb-feature-flag.service.ts  # Feature flags
 └── main.ts                   # Punto de entrada
+```
+
+## 🔧 Proveedores de Recargas
+
+### TelcoPrimary (Primario)
+- **Latencia**: ~1.5 segundos
+- **Fiabilidad**: 60% éxito (simula fallos del 40%)
+- **Uso**: Proveedor principal para todas las recargas
+
+### TelcoBackup (Respaldo)
+- **Latencia**: ~0.5 segundos
+- **Fiabilidad**: 90% éxito (simula fallos del 10%)
+- **Uso**: Proveedor de respaldo cuando TelcoPrimary falla
+
+El sistema implementa failover automático: si TelcoPrimary falla, automáticamente intenta con TelcoBackup.
+
+## 💾 Repositorios
+
+### In-Memory Repository
+- **Uso**: Desarrollo y testing
+- **Ventajas**: Rápido, sin dependencias externas
+- **Limitaciones**: Datos volátiles
+
+### PostgreSQL Repository
+- **Uso**: Producción
+- **Características**: Persistencia durable, transacciones ACID
+- **ORM**: TypeORM con precisión decimal para montos
+
+## 🚩 Feature Flags
+
+Control dinámico de funcionalidades via DynamoDB:
+
+- **failover_enabled**: Habilita/desabilita el failover entre proveedores
+- **Tabla**: `FeatureFlags`
+- **Default**: `true` (failover habilitado)
+
+Ejemplo de item en DynamoDB:
+```json
+{
+  "flagName": "failover_enabled",
+  "enabled": true
+}
 ```
 
 ## 🔧 Configuración
@@ -156,7 +256,8 @@ src/
 | `DB_PASSWORD` | Contraseña de BD | `password123` |
 | `DB_NAME` | Nombre de la BD | `telco_switch` |
 | `DYNAMODB_ENDPOINT` | Endpoint de DynamoDB | `http://localhost:8000` |
-| `FAILOVER_ENABLED` | Habilitar failover | `true` |
+| `AWS_REGION` | Región AWS | `us-east-1` |
+| `FAILOVER_ENABLED` | Habilitar failover (fallback) | `true` |
 
 ## 🐳 Despliegue
 
@@ -210,11 +311,20 @@ spec:
 - **Readiness**: `/health/ready` - Verifica si puede aceptar tráfico
 - **General**: `/health` - Información completa del estado
 
+### Métricas Prometheus
+- **Endpoint**: `GET /metrics` - Expone métricas en formato Prometheus
+- **Métricas disponibles**:
+  - `topup_total{provider}` - Total de recargas procesadas por proveedor
+  - `topup_success_total{provider}` - Total de recargas exitosas por proveedor
+  - `topup_failure_total{provider}` - Total de recargas fallidas por proveedor
+  - `topup_duration_seconds{provider}` - Histograma de duración de procesamiento
+
 ### Logs
 Los logs incluyen:
-- Sanitización automática de números de teléfono
+- Sanitización automática de números de teléfono (últimos 4 dígitos visibles)
 - Niveles configurables (info, warn, error)
 - Formato estructurado para análisis
+- Información de transacciones y proveedores utilizados
 
 ## 🔒 Seguridad
 
@@ -222,6 +332,11 @@ Los logs incluyen:
 - **Validación de Entrada**: Validaciones estrictas en todos los endpoints
 - **Gestión de Errores**: Sin fuga de información sensible
 - **Configuración Segura**: Variables de entorno para credenciales
+
+## 📜 Scripts Disponibles
+
+- `npm run init:localstack` - Inicializa LocalStack con tabla de feature flags
+- `npm run test:integration` - Ejecuta tests de integración con servicios externos
 
 ## 🤝 Contribución
 
@@ -241,75 +356,3 @@ Para soporte técnico o preguntas:
 - Crear un issue en GitHub
 - Revisar la documentación en `/docs`
 - Contactar al equipo de desarrollo
-
-## Project setup
-
-```bash
-$ npm install
-```
-
-## Compile and run the project
-
-```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
-```
-
-## Run tests
-
-```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
-```
-
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).

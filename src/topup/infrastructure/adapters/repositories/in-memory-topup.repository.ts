@@ -14,4 +14,8 @@ export class InMemoryTopUpRepository implements ITopUpRepository {
     async findById(id: string): Promise<TopUp | null> {
         return this.topups.get(id) || null;
     }
+
+    async findAll(): Promise<TopUp[]> {
+        return Array.from(this.topups.values());
+    }
 }

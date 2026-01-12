@@ -22,4 +22,9 @@ export class PostgresTopupRepository implements ITopUpRepository {
         const entity = await this.repository.findOne({ where: { id } });
         return entity ? entity.toDomain() : null;
     }
+
+    async findAll(): Promise<TopUp[]> {
+        const entities = await this.repository.find();
+        return entities.map(entity => entity.toDomain());
+    }
 }

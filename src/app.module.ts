@@ -4,6 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { TopupModule } from './topup/topup.module';
+import { MetricsModule } from './common/metrics/metrics.module';
 import configuration from './config/configuration';
 
 @Module({
@@ -21,11 +22,12 @@ import configuration from './config/configuration';
         username: configService.get('database.username'),
         password: configService.get('database.password'),
         database: configService.get('database.name'),
-        entities: [],
+        entities: ['src/**/*.entity{.ts,.js}'],
         synchronize: configService.get('NODE_ENV') !== 'production',
       }),
       inject: [ConfigService],
     }),
+    MetricsModule,
     TopupModule,
   ],
   controllers: [AppController],

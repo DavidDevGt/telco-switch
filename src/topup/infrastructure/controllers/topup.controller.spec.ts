@@ -1,11 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { TopUpController } from './topup.controller';
 import { ProcessTopUpUseCase } from '../../application/use-cases/process-topup.use-case';
+import { GetTopUpsUseCase } from '../../application/use-cases/get-topups.use-case';
+import { GetTopUpUseCase } from '../../application/use-cases/get-topup.use-case';
 import { TopUp, TopUpStatus } from '../../domain/entities/topup.entity';
 
 describe('TopUpController', () => {
     let controller: TopUpController;
-    let useCase: jest.Mocked<ProcessTopUpUseCase>;
+    let processUseCase: jest.Mocked<ProcessTopUpUseCase>;
+    let getTopUpsUseCase: jest.Mocked<GetTopUpsUseCase>;
+    let getTopUpUseCase: jest.Mocked<GetTopUpUseCase>;
 
     beforeEach(async () => {
         const module: TestingModule = await Test.createTestingModule({
@@ -17,11 +21,25 @@ describe('TopUpController', () => {
                         execute: jest.fn(),
                     },
                 },
+                {
+                    provide: GetTopUpsUseCase,
+                    useValue: {
+                        execute: jest.fn(),
+                    },
+                },
+                {
+                    provide: GetTopUpUseCase,
+                    useValue: {
+                        execute: jest.fn(),
+                    },
+                },
             ],
         }).compile();
 
         controller = module.get<TopUpController>(TopUpController);
-        useCase = module.get(ProcessTopUpUseCase);
+        processUseCase = module.get(ProcessTopUpUseCase);
+        getTopUpsUseCase = module.get(GetTopUpsUseCase);
+        getTopUpUseCase = module.get(GetTopUpUseCase);
     });
 
     it('debería procesar una recarga exitosa', async () => {
@@ -35,7 +53,7 @@ describe('TopUpController', () => {
             'BC-123'
         );
 
-        useCase.execute.mockResolvedValue(mockTopUp);
+        processUseCase.execute.mockResolvedValue(mockTopUp);
 
         const result = await controller.createTopup({
             phoneNumber: '50212345678',
@@ -43,7 +61,7 @@ describe('TopUpController', () => {
         });
 
         expect(result).toEqual(mockTopUp);
-        expect(useCase.execute).toHaveBeenCalledWith('50212345678', 10.00);
+        expect(processUseCase.execute).toHaveBeenCalledWith('50212345678', 10.00);
     });
 
     it('debería procesar una recarga fallida', async () => {
@@ -56,7 +74,7 @@ describe('TopUpController', () => {
             new Date()
         );
 
-        useCase.execute.mockResolvedValue(mockTopUp);
+        processUseCase.execute.mockResolvedValue(mockTopUp);
 
         const result = await controller.createTopup({
             phoneNumber: '50212345678',

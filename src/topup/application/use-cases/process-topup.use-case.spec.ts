@@ -4,6 +4,7 @@ import { TopUp, TopUpStatus } from '../../domain/entities/topup.entity';
 import { IMobileProvider } from '../../application/ports/mobile-provider.port';
 import { ITopUpRepository } from '../../application/ports/topup-repository.port';
 import { DynamodbFeatureFlagService } from '../../infrastructure/services/dynamodb-feature-flag.service';
+import { MetricsService } from '../../../common/metrics/metrics.service';
 
 describe('ProcessTopUpUseCase', () => {
     let useCase: ProcessTopUpUseCase;
@@ -11,6 +12,7 @@ describe('ProcessTopUpUseCase', () => {
     let primaryProvider: jest.Mocked<IMobileProvider>;
     let backupProvider: jest.Mocked<IMobileProvider>;
     let featureFlagService: jest.Mocked<DynamodbFeatureFlagService>;
+    let metricsService: jest.Mocked<MetricsService>;
 
     beforeEach(async () => {
         const module: TestingModule = await Test.createTestingModule({
@@ -26,14 +28,14 @@ describe('ProcessTopUpUseCase', () => {
                 {
                     provide: 'PrimaryProvider',
                     useValue: {
-                        getName: jest.fn().mockReturnValue('BlueCell'),
+                        getName: jest.fn().mockReturnValue('TelcoPrimary'),
                         sendTopUp: jest.fn(),
                     },
                 },
                 {
                     provide: 'BackupProvider',
                     useValue: {
-                        getName: jest.fn().mockReturnValue('RedNet'),
+                        getName: jest.fn().mockReturnValue('TelcoBackup'),
                         sendTopUp: jest.fn(),
                     },
                 },
@@ -41,6 +43,15 @@ describe('ProcessTopUpUseCase', () => {
                     provide: DynamodbFeatureFlagService,
                     useValue: {
                         isFailoverEnabled: jest.fn(),
+                    },
+                },
+                {
+                    provide: MetricsService,
+                    useValue: {
+                        incrementTopupTotal: jest.fn(),
+                        incrementTopupSuccess: jest.fn(),
+                        incrementTopupFailure: jest.fn(),
+                        recordTopupDuration: jest.fn(),
                     },
                 },
             ],
@@ -51,30 +62,31 @@ describe('ProcessTopUpUseCase', () => {
         primaryProvider = module.get('PrimaryProvider');
         backupProvider = module.get('BackupProvider');
         featureFlagService = module.get(DynamodbFeatureFlagService);
+        metricsService = module.get(MetricsService);
     });
 
     it('Caso A: Éxito con proveedor primario', async () => {
-        primaryProvider.sendTopUp.mockResolvedValue({ success: true, transactionId: 'BC-123' });
+        primaryProvider.sendTopUp.mockResolvedValue({ success: true, transactionId: 'TP-123' });
         featureFlagService.isFailoverEnabled.mockResolvedValue(true);
 
         const result = await useCase.execute('50212345678', 10.00);
 
         expect(result.status).toBe(TopUpStatus.SUCCESSFUL);
-        expect(result.providerName).toBe('BlueCell');
-        expect(result.externalTransactionId).toBe('BC-123');
+        expect(result.providerName).toBe('TelcoPrimary');
+        expect(result.externalTransactionId).toBe('TP-123');
         expect(repository.save).toHaveBeenCalledTimes(2);
     });
 
     it('Caso B: Fallo del primario y éxito con el de respaldo', async () => {
         primaryProvider.sendTopUp.mockResolvedValue({ success: false });
-        backupProvider.sendTopUp.mockResolvedValue({ success: true, transactionId: 'RN-456' });
+        backupProvider.sendTopUp.mockResolvedValue({ success: true, transactionId: 'TB-456' });
         featureFlagService.isFailoverEnabled.mockResolvedValue(true);
 
         const result = await useCase.execute('50212345678', 10.00);
 
         expect(result.status).toBe(TopUpStatus.SUCCESSFUL);
-        expect(result.providerName).toBe('RedNet');
-        expect(result.externalTransactionId).toBe('RN-456');
+        expect(result.providerName).toBe('TelcoBackup');
+        expect(result.externalTransactionId).toBe('TB-456');
         expect(repository.save).toHaveBeenCalledTimes(2);
     });
 
@@ -86,7 +98,7 @@ describe('ProcessTopUpUseCase', () => {
         const result = await useCase.execute('50212345678', 10.00);
 
         expect(result.status).toBe(TopUpStatus.FAILED);
-        expect(result.providerName).toBe('RedNet');
+        expect(result.providerName).toBe('TelcoBackup');
         expect(repository.save).toHaveBeenCalledTimes(2);
     });
 
@@ -97,7 +109,7 @@ describe('ProcessTopUpUseCase', () => {
         const result = await useCase.execute('50212345678', 10.00);
 
         expect(result.status).toBe(TopUpStatus.FAILED);
-        expect(result.providerName).toBe('BlueCell');
+        expect(result.providerName).toBe('TelcoPrimary');
         expect(backupProvider.sendTopUp).not.toHaveBeenCalled();
     });
 
@@ -108,7 +120,7 @@ describe('ProcessTopUpUseCase', () => {
         const result = await useCase.execute('50212345678', 10.00);
 
         expect(result.status).toBe(TopUpStatus.FAILED);
-        expect(result.providerName).toBe('BlueCell');
+        expect(result.providerName).toBe('TelcoPrimary');
         expect(backupProvider.sendTopUp).not.toHaveBeenCalled();
     });
 
@@ -132,6 +144,6 @@ describe('ProcessTopUpUseCase', () => {
         const result = await useCase.execute('50212345678', 10.00);
 
         expect(result.status).toBe(TopUpStatus.SUCCESSFUL);
-        expect(result.providerName).toBe('RedNet');
+        expect(result.providerName).toBe('TelcoBackup');
     });
 });
